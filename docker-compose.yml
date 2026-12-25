@@ -1,0 +1,77 @@
+name: campussched
+x-app: &app
+  image: ${REGISTRY:-campussched}/app:${TAG:-latest}
+  environment:
+    NEXT_PUBLIC_SUPABASE_URL: ${NEXT_PUBLIC_SUPABASE_URL}
+    NEXT_PUBLIC_SUPABASE_ANON_KEY: ${NEXT_PUBLIC_SUPABASE_ANON_KEY}
+    NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-http://localhost}
+    DATABASE_URL: postgresql://campussched:${POSTGRES_PASSWORD}@db:5432/campussched
+    DB_SSL: "off"
+    AI_SERVICE_URL: http://solver:8000
+    AI_SERVICE_KEY: ${AI_SERVICE_KEY}
+    FIELD_ENCRYPTION_KEY: ${FIELD_ENCRYPTION_KEY}
+    EMAIL_DISABLED: "1"
+  restart: unless-stopped
+  depends_on:
+    migrate:
+      condition: service_completed_successfully
+
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: campussched
+      POSTGRES_DB: campussched
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - dbdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U campussched -d campussched"]
+      interval: 5s
+      retries: 20
+    restart: unless-stopped
+
+  migrate:
+    image: ${REGISTRY:-campussched}/migrate:${TAG:-latest}
+    build:
+      context: ./app
+      target: deps
+    command: sh -c "npx prisma db push && npx prisma db execute --file prisma/constraints.sql"
+    environment:
+      DATABASE_URL: postgresql://campussched:${POSTGRES_PASSWORD}@db:5432/campussched
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # Built once here; the api service reuses the same image.
+  web:
+    <<: *app
+    build:
+      context: ./app
+      target: runtime
+      args:
+        NEXT_PUBLIC_SUPABASE_URL: ${NEXT_PUBLIC_SUPABASE_URL}
+        NEXT_PUBLIC_SUPABASE_ANON_KEY: ${NEXT_PUBLIC_SUPABASE_ANON_KEY}
+        NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-http://localhost}
+
+  api:
+    <<: *app
+
+  solver:
+    image: ${REGISTRY:-campussched}/solver:${TAG:-latest}
+    build: ./app/ai-service
+    environment:
+      AI_SERVICE_KEY: ${AI_SERVICE_KEY}
+    restart: unless-stopped
+
+  proxy:
+    image: nginx:1.27-alpine
+    ports:
+      - "${HTTP_PORT:-80}:80"
+    volumes:
+      - ./proxy/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on: [web, api]
+    restart: unless-stopped
+
+volumes:
+  dbdata:

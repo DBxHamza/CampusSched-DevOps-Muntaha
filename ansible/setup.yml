@@ -1,0 +1,56 @@
+# Installs everything on the three servers; nothing is set up by hand.
+- name: Docker and node exporter on every server
+  hosts: all
+  become: true
+  tasks:
+    - name: Base packages
+      apt:
+        name: [docker.io, docker-compose-v2, docker-buildx, git, curl, unzip, conntrack, prometheus-node-exporter]
+        update_cache: true
+    - name: Docker running
+      service: { name: docker, state: started, enabled: true }
+    - name: ubuntu may use Docker
+      user: { name: ubuntu, groups: docker, append: true }
+
+- name: Application server (Minikube)
+  hosts: app
+  become: true
+  tasks:
+    - name: kubectl
+      get_url:
+        url: https://dl.k8s.io/release/v1.34.1/bin/linux/amd64/kubectl
+        dest: /usr/local/bin/kubectl
+        mode: "0755"
+    - name: Minikube
+      get_url:
+        url: https://storage.googleapis.com/minikube/releases/latest/minikube-linux-amd64
+        dest: /usr/local/bin/minikube
+        mode: "0755"
+
+- name: CI server (Jenkins and SonarQube)
+  hosts: ci
+  become: true
+  tasks:
+    - name: Memory setting SonarQube needs
+      sysctl: { name: vm.max_map_count, value: "524288" }
+    - name: SonarQube
+      command: docker run -d --name sonarqube --restart unless-stopped -p 9000:9000 -v sonar_data:/opt/sonarqube/data sonarqube:community
+      register: sonar
+      failed_when: sonar.rc != 0 and 'already in use' not in sonar.stderr
+      changed_when: sonar.rc == 0
+    - name: Java for Jenkins
+      apt: { name: [openjdk-21-jre, fontconfig] }
+    - name: Jenkins repository key
+      get_url:
+        url: https://pkg.jenkins.io/debian-stable/jenkins.io-2026.key
+        dest: /etc/apt/keyrings/jenkins-keyring.asc
+    - name: Jenkins repository
+      apt_repository:
+        repo: deb [signed-by=/etc/apt/keyrings/jenkins-keyring.asc] https://pkg.jenkins.io/debian-stable binary/
+        filename: jenkins
+    - name: Jenkins
+      apt: { name: jenkins, update_cache: true }
+    - name: Jenkins may use Docker
+      user: { name: jenkins, groups: docker, append: true }
+    - name: Jenkins running
+      service: { name: jenkins, state: restarted, enabled: true }
