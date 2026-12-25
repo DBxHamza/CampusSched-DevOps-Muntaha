@@ -1,0 +1,23 @@
+# Runs on the app server, separately from the application and the pipeline.
+name: exporters
+services:
+  cadvisor:
+    image: ghcr.io/google/cadvisor:latest
+    privileged: true
+    ports: ["8081:8080"]
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker:/var/lib/docker:ro
+    restart: unless-stopped
+  nginx-exporter:
+    image: nginx/nginx-prometheus-exporter:1.4.0
+    command: ["--nginx.scrape-uri=http://proxy:8080/stub_status"]
+    ports: ["9113:9113"]
+    networks: [app]
+    restart: unless-stopped
+networks:
+  app:
+    external: true
+    name: campussched_default
