@@ -1,0 +1,23 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+rule_files: [alerts.yml]
+scrape_configs:
+  - job_name: servers
+    static_configs:
+      - { targets: ["10.30.1.10:9100"], labels: { server: app } }
+      - { targets: ["10.30.1.20:9100"], labels: { server: ci } }
+      - { targets: ["10.30.1.30:9100"], labels: { server: monitor } }
+  - job_name: containers
+    static_configs: [{ targets: ["10.30.1.10:8081"] }]
+  - job_name: nginx
+    static_configs: [{ targets: ["10.30.1.10:9113"] }]
+  - job_name: app
+    metrics_path: /probe
+    params: { module: [http_2xx] }
+    static_configs:
+      - targets: ["http://10.30.1.10/login"]
+    relabel_configs:
+      - { source_labels: [__address__], target_label: __param_target }
+      - { source_labels: [__param_target], target_label: instance }
+      - { target_label: __address__, replacement: "blackbox:9115" }
